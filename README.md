@@ -6,6 +6,8 @@ CallCapture is a lightweight Windows desktop recorder for manually capturing mic
 
 **Development build (0.1.0). Not validated for workplace or production use.** Audio device, call-platform, Windows 10/11, interruption recovery, and installer testing are still required before a GM evaluation release. Do not describe this build as production-ready.
 
+Download the current development installer from [GitHub Releases](https://github.com/GhxstKxdd/CallCapture/releases).
+
 ## What is implemented
 
 - WPF desktop interface with a visible recording state, timer, and recording history.
@@ -45,7 +47,7 @@ The authoritative recording is written under `Documents\CallCapture\Recordings\Y
 - [x] Working application skeleton and WASAPI capture implementation
 - [ ] Audio capture tested on representative Windows/headset/call setups
 - [ ] Windows installer validated on Windows 10/11
-- [ ] Source and build artifacts published to GitHub
+- [x] Source published and development installer attached to a GitHub prerelease
 - [ ] GM evaluation release after test evidence and policy review
 - [ ] Later: richer Google Drive sync handling and automatic app updates
 
