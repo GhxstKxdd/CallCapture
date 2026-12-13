@@ -1,4 +1,5 @@
 using System.IO;
+using System.Diagnostics;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 using NAudio.CoreAudioApi;
@@ -110,12 +111,24 @@ internal sealed class RecordingService : IDisposable
 
     private static async Task PumpAsync(IWaveProvider mixer, WaveFileWriter writer, CancellationToken token)
     {
-        var block = new byte[mixer.WaveFormat.AverageBytesPerSecond / 100]; // 10 ms at 48 kHz stereo
+        const int blocksPerSecond = 100;
+        var block = new byte[mixer.WaveFormat.AverageBytesPerSecond / blocksPerSecond]; // 10 ms at 48 kHz stereo
+        var periodTicks = Stopwatch.Frequency / blocksPerSecond;
+        var nextBlockAt = Stopwatch.GetTimestamp();
         while (!token.IsCancellationRequested)
         {
             var count = mixer.Read(block, 0, block.Length);
             if (count > 0) writer.Write(block, 0, count);
-            await Task.Delay(10).ConfigureAwait(false);
+            nextBlockAt += periodTicks;
+            var remainingTicks = nextBlockAt - Stopwatch.GetTimestamp();
+            if (remainingTicks > 0)
+            {
+                var remainingMilliseconds = remainingTicks * 1000d / Stopwatch.Frequency;
+                if (remainingMilliseconds >= 2)
+                    await Task.Delay(TimeSpan.FromMilliseconds(remainingMilliseconds - 1)).ConfigureAwait(false);
+                else
+                    await Task.Yield();
+            }
         }
     }
 
@@ -134,3 +147,4 @@ internal sealed class RecordingService : IDisposable
         _microphone?.Dispose(); _loopback?.Dispose(); _cancel?.Dispose();
     }
 }
+
