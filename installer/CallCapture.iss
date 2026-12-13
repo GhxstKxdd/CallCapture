@@ -1,5 +1,5 @@
 #define AppName "CallCapture"
-#define AppVersion "0.1.0"
+#define AppVersion "1.7"
 #define AppPublisher "CallCapture"
 #define AppExeName "CallCapture.exe"
 #ifndef PublishDir
@@ -35,3 +35,4 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch CallCapture"; Flags: nowait postinstall skipifsilent
+

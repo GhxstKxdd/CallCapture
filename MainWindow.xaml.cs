@@ -11,7 +11,7 @@ namespace CallCapture;
 
 public partial class MainWindow : Window
 {
-    private readonly ObservableCollection<RecordingRow> _history = new();
+    private readonly ObservableCollection<RecordingEntry> _history = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly string _localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "CallCapture", "Recordings");
     private readonly string _settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "settings.json");
@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private RecordingService? _recorder;
     private AudioFileReader? _playingReader;
     private WaveOutEvent? _player;
+    private HistoryWindow? _historyWindow;
     private DateTime _startedAt;
     private string? _activeWavPath;
 
@@ -29,6 +30,7 @@ public partial class MainWindow : Window
         LocalPathText.Text = _localRoot;
         Directory.CreateDirectory(_localRoot);
         LoadHistory();
+        AgentNameBox.Text = LoadAgentNameSetting();
         GoogleAutoUploadCheck.IsChecked = LoadAutoUploadSetting();
         _timer.Tick += (_, _) => TimerText.Text = (DateTime.Now - _startedAt).ToString(@"hh\:mm\:ss");
         ShowDefaultDevices();
@@ -37,6 +39,16 @@ public partial class MainWindow : Window
 
     private async void Start_Click(object sender, RoutedEventArgs e)
     {
+        var agentName = AgentNameBox.Text.Trim();
+        if (agentName.Length == 0)
+        {
+            MessageBox.Show(this, "Enter and save this workstation's agent name before recording.", "Agent name required", MessageBoxButton.OK, MessageBoxImage.Information);
+            AgentNameBox.Focus();
+            return;
+        }
+        agentName = Sanitize(agentName);
+        AgentNameBox.Text = agentName;
+        SaveAgentName(agentName);
         StartButton.IsEnabled = false;
         try
         {
@@ -44,7 +56,7 @@ public partial class MainWindow : Window
             var workstation = Sanitize(Environment.MachineName);
             var folder = Path.Combine(_localRoot, now.ToString("yyyy"), now.ToString("MM"), workstation);
             Directory.CreateDirectory(folder);
-            var wavPath = Path.Combine(folder, $"Recording_{now:yyyyMMdd_HHmmss}_{workstation}.wav");
+            var wavPath = Path.Combine(folder, $"Recording_{now:yyyyMMdd_HHmmss}_{agentName}_{workstation}.wav");
             _activeWavPath = wavPath;
             _recorder = new RecordingService();
             _recorder.CaptureInterrupted += message => Dispatcher.BeginInvoke(() =>
@@ -102,7 +114,8 @@ public partial class MainWindow : Window
             StatusText.Text = "●  Recording saved";
             SessionText.Text = driveCopied ? "Saved locally and uploaded to Google Drive" : uploadProblem is null ? "Saved locally · connect Google to upload recordings" : "Saved locally · Google upload needs attention";
             UpdateDriveStatus(uploadProblem);
-            MessageBox.Show(this, driveCopied ? $"Recording saved locally and uploaded to the connected Google Drive account.\n\n{mp3}" : uploadProblem is null ? $"Recording saved locally. Connect a Google account and enable automatic upload to send recordings to Drive.\n\n{mp3}" : $"Recording saved locally, but Google Drive upload failed.\n\n{uploadProblem}\n\nThe local file is safe at:\n{mp3}", "Recording saved", MessageBoxButton.OK, driveCopied || uploadProblem is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            if (uploadProblem is not null)
+                MessageBox.Show(this, $"Recording saved locally, but Google Drive upload failed.\n\n{uploadProblem}\n\nThe local file is safe at:\n{mp3}", "Google Drive upload failed", MessageBoxButton.OK, MessageBoxImage.Warning);
             TimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
         }
         catch (Exception ex)
@@ -121,25 +134,24 @@ public partial class MainWindow : Window
 
     private void LoadHistory()
     {
-        foreach (var file in Directory.EnumerateFiles(_localRoot, "*.mp3", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(_localRoot, "*.wav", SearchOption.AllDirectories)).OrderByDescending(File.GetCreationTime).Take(100)) AddHistory(file, TimeSpan.Zero, false, refresh: false);
+        foreach (var file in Directory.EnumerateFiles(_localRoot, "*.mp3", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(_localRoot, "*.wav", SearchOption.AllDirectories)).OrderByDescending(File.GetCreationTime)) AddHistory(file, TimeSpan.Zero, false, refresh: false);
         RefreshHistoryCount();
     }
     private void AddHistory(string path, TimeSpan duration, bool driveCopied, bool refresh = true)
     {
         var status = Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase) ? "Recovery WAV · review" : driveCopied ? "Uploaded to Google Drive" : "Saved locally";
-        _history.Insert(0, new RecordingRow(Path.GetFileName(path), File.GetCreationTime(path).ToString("yyyy-MM-dd HH:mm"), duration == TimeSpan.Zero ? "—" : duration.ToString(@"hh\:mm\:ss"), status, path));
-        if (_history.Count > 100) _history.RemoveAt(_history.Count - 1);
+        _history.Insert(0, new RecordingEntry(Path.GetFileName(path), File.GetCreationTime(path).ToString("yyyy-MM-dd HH:mm"), duration == TimeSpan.Zero ? "—" : duration.ToString(@"hh\:mm\:ss"), status, path));
         if (refresh) RefreshHistoryCount();
     }
     private void RefreshHistoryCount() => HistoryCountText.Text = $"  ·  {_history.Count} recordings";
     private void HistoryList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        PlayRecordingButton.IsEnabled = _player is null && HistoryList.SelectedItem is RecordingRow;
+        PlayRecordingButton.IsEnabled = _player is null && HistoryList.SelectedItem is RecordingEntry;
     }
     private void HistoryList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) => PlayRecording_Click(sender, e);
     private void PlayRecording_Click(object sender, RoutedEventArgs e)
     {
-        if (HistoryList.SelectedItem is not RecordingRow row) return;
+        if (HistoryList.SelectedItem is not RecordingEntry row) return;
         if (!File.Exists(row.Path)) { MessageBox.Show(this, "This recording file is no longer available.", "CallCapture", MessageBoxButton.OK, MessageBoxImage.Warning); return; }
         StopPlayback();
         try
@@ -171,7 +183,7 @@ public partial class MainWindow : Window
         var reader = _playingReader;
         _player = null;
         _playingReader = null;
-        PlayRecordingButton.IsEnabled = HistoryList.SelectedItem is RecordingRow;
+        PlayRecordingButton.IsEnabled = HistoryList.SelectedItem is RecordingEntry;
         StopPlaybackButton.IsEnabled = false;
         if (player is not null) { try { player.Stop(); } catch { } player.Dispose(); }
         reader?.Dispose();
@@ -191,10 +203,51 @@ public partial class MainWindow : Window
         }
         catch { return true; }
     }
+    private string LoadAgentNameSetting()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath)) return string.Empty;
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_settingsPath));
+            return json.RootElement.TryGetProperty("agentName", out var value) ? value.GetString() ?? string.Empty : string.Empty;
+        }
+        catch { return string.Empty; }
+    }
+    private void SaveAgentName_Click(object sender, RoutedEventArgs e)
+    {
+        var value = AgentNameBox.Text.Trim();
+        if (value.Length == 0)
+        {
+            MessageBox.Show(this, "Enter an agent name to use in recording filenames.", "Agent name required", MessageBoxButton.OK, MessageBoxImage.Information);
+            AgentNameBox.Focus();
+            return;
+        }
+        value = Sanitize(value);
+        AgentNameBox.Text = value;
+        SaveAgentName(value);
+        SessionText.Text = $"Agent name saved: {value}";
+    }
+    private void SaveAgentName(string agentName)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName }));
+    }
     private void SaveAutoUploadSetting()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true }));
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName = AgentNameBox.Text.Trim() }));
+    }
+    private void OpenHistory_Click(object sender, RoutedEventArgs e)
+    {
+        if (_historyWindow is null)
+        {
+            _historyWindow = new HistoryWindow(_history);
+            _historyWindow.Owner = this;
+            _historyWindow.Closed += (_, _) => _historyWindow = null;
+            _historyWindow.Show();
+            return;
+        }
+        _historyWindow.Activate();
     }
     private void GoogleAutoUpload_Changed(object sender, RoutedEventArgs e)
     {
@@ -247,7 +300,6 @@ public partial class MainWindow : Window
     }
     private void OpenLocal_Click(object sender, RoutedEventArgs e) { Directory.CreateDirectory(_localRoot); Process.Start(new ProcessStartInfo("explorer.exe", _localRoot) { UseShellExecute = true }); }
     private static string Sanitize(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '_'); return value; }
-    protected override void OnClosed(EventArgs e) { _timer.Stop(); StopPlayback(); _recorder?.Dispose(); base.OnClosed(e); }
-    private sealed record RecordingRow(string Name, string Date, string Duration, string Status, string Path);
+    protected override void OnClosed(EventArgs e) { _timer.Stop(); StopPlayback(); _recorder?.Dispose(); _historyWindow?.Close(); base.OnClosed(e); }
 }
 
