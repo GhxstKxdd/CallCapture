@@ -1,0 +1,31 @@
+name: Build and publish Windows release
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish self-contained Windows app
+        run: dotnet publish CallCapture.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build installer
+        run: iscc installer/CallCapture.iss
+      - name: Create GitHub release with installer
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.1.0-dev.{0}', github.run_number) }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ github.ref_type == 'tag' && github.ref_name || format('CallCapture 0.1.0 development {0}', github.run_number) }}
+          prerelease: ${{ github.ref_type != 'tag' || contains(github.ref_name, '-') }}
+          files: artifacts/*.exe
