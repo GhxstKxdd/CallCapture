@@ -14,7 +14,7 @@ public partial class HistoryWindow : Window
     private ObservableCollection<RecordingEntry>? _recordings;
     private NotifyCollectionChangedEventHandler? _recordingsChanged;
 
-    public HistoryWindow(ObservableCollection<RecordingEntry> recordings)
+    internal HistoryWindow(ObservableCollection<RecordingEntry> recordings)
     {
         InitializeComponent();
         _recordings = recordings;
