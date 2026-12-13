@@ -81,7 +81,7 @@ internal sealed class RecordingService : IDisposable
 
     private static BufferedWaveProvider MakeBuffer(WaveFormat format) => new(format)
     {
-        BufferDuration = TimeSpan.FromSeconds(3),
+        BufferDuration = TimeSpan.FromSeconds(30),
         DiscardOnBufferOverflow = false,
         ReadFully = true
     };
@@ -92,16 +92,19 @@ internal sealed class RecordingService : IDisposable
         try { target.AddSamples(data, 0, count); }
         catch (Exception ex)
         {
-            if (Interlocked.CompareExchange(ref _captureError, ex, null) is null)
-                CaptureInterrupted?.Invoke("An audio buffer overran; stop to keep the recovery WAV.");
+            var error = new IOException("Audio buffer full; some audio may be missing from the recovery WAV.", ex);
+            if (Interlocked.CompareExchange(ref _captureError, error, null) is null)
+            {
+                CaptureInterrupted?.Invoke(error.Message);
+            }
         }
     }
 
     private void CaptureStopped(object? sender, StoppedEventArgs e)
     {
         if (_stopping) return;
-        var message = e.Exception?.Message ?? "An audio endpoint stopped unexpectedly.";
-        Interlocked.CompareExchange(ref _captureError, e.Exception ?? new IOException(message), null);
+        var message = e.Exception is null ? "An audio endpoint stopped unexpectedly." : $"Audio endpoint stopped: {e.Exception.Message}";
+        Interlocked.CompareExchange(ref _captureError, new IOException(message, e.Exception), null);
         CaptureInterrupted?.Invoke(message);
     }
 

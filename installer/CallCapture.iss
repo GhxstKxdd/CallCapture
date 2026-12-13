@@ -2,6 +2,9 @@
 #define AppVersion "0.1.0"
 #define AppPublisher "CallCapture"
 #define AppExeName "CallCapture.exe"
+#ifndef PublishDir
+#define PublishDir "publish"
+#endif
 
 [Setup]
 AppId={{1F4E6467-94D0-43ED-9E9A-1B39EF77A284}
@@ -21,7 +24,7 @@ PrivilegesRequired=admin
 UninstallDisplayIcon={app}\{#AppExeName}
 
 [Files]
-Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\CallCapture"; Filename: "{app}\{#AppExeName}"

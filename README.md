@@ -11,10 +11,13 @@ Download the current development installer from [GitHub Releases](https://github
 ## What is implemented
 
 - WPF desktop interface with a visible recording state, timer, and recording history.
+- Recording history can play saved MP3s and recovery WAVs in the app.
 - Manual start and stop; captures the default Windows microphone and default playback endpoint through WASAPI loopback.
 - Resamples and mixes both audio feeds into a temporary local WAV, then encodes to MP3 using Windows Media Foundation.
 - Date, time, and workstation-based filenames and local folder organization.
 - Optional copy to a user-selected Google Drive for Desktop sync folder. Local files remain in place; the app only checks that the local folder is accessible. It cannot confirm that Google Drive has uploaded the file to the cloud.
+- Google Drive setup requires Google Drive for Desktop to be installed and running, signed into the intended account. Choose a folder inside that account's Drive location and confirm it in the app. Drive for Desktop handles cloud sync; use its tray status to confirm upload completion.
+- Capture interruptions retain a WAV recovery file and display an alert. A recovery file can contain gaps and must be reviewed before it is treated as a complete call recording.
 - Self-contained x64 Windows publish and Inno Setup installer workflow.
 
 ## Build from source
@@ -54,4 +57,3 @@ The authoritative recording is written under `Documents\CallCapture\Recordings\Y
 ## Recording notice
 
 Recording is employee-initiated and indicated in the application. Organizations must provide appropriate notices, obtain any required consent, and set access and retention controls before using recordings. CallCapture does not provide legal advice or enforce an organization's recording policy.
-
