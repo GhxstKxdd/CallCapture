@@ -22,15 +22,18 @@ internal sealed class GoogleDriveService
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _tokenPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "google-token.bin");
     private readonly string _folderIdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "google-folder-id.bin");
+    private readonly string _clientSecretPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "google-client-secret.bin");
     private readonly string _clientIdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "google-oauth-client-id.txt");
     private readonly string _clientId;
     private TokenData? _token;
+    private string? _clientSecret;
     private string? _folderId;
     private string? _folderName;
     private bool _isSharedDrive;
 
     public string? DestinationName => _folderName;
     public bool IsSharedDriveDestination => _isSharedDrive;
+    public bool HasClientSecret => !string.IsNullOrWhiteSpace(_clientSecret);
     public bool IsConnected => _token is not null && !string.IsNullOrWhiteSpace(_folderId);
 
     public GoogleDriveService()
@@ -49,6 +52,8 @@ internal sealed class GoogleDriveService
     {
         if (string.IsNullOrWhiteSpace(_clientId))
             throw new InvalidOperationException($"Google sign-in needs a desktop OAuth Client ID. Save the ID in this file and restart CallCapture:\n{_clientIdPath}");
+        if (!HasClientSecret)
+            throw new InvalidOperationException("Import the OAuth client JSON file from Google Cloud before connecting.");
 
         using var listener = new HttpListener();
         var port = GetAvailablePort();
@@ -101,6 +106,7 @@ internal sealed class GoogleDriveService
         using var tokenResponse = await Http.PostAsync(TokenUrl, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["client_id"] = _clientId,
+            ["client_secret"] = _clientSecret!,
             ["code"] = code,
             ["code_verifier"] = verifier,
             ["redirect_uri"] = redirectUri,
@@ -175,6 +181,22 @@ internal sealed class GoogleDriveService
         if (File.Exists(_folderIdPath)) File.Delete(_folderIdPath);
     }
 
+    public async Task ImportClientJsonAsync(string jsonPath, CancellationToken cancellationToken = default)
+    {
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(jsonPath, cancellationToken));
+        var root = doc.RootElement;
+        var client = root.TryGetProperty("installed", out var installed) ? installed :
+            root.TryGetProperty("web", out var web) ? web : root;
+        var id = client.TryGetProperty("client_id", out var idElement) ? idElement.GetString() : null;
+        var secret = client.TryGetProperty("client_secret", out var secretElement) ? secretElement.GetString() : null;
+        if (!string.Equals(id, _clientId, StringComparison.Ordinal))
+            throw new InvalidOperationException("That JSON file belongs to a different OAuth client. Download the JSON for the Client ID configured in CallCapture.");
+        if (string.IsNullOrWhiteSpace(secret))
+            throw new InvalidOperationException("The selected JSON file has no client_secret. Download the OAuth client JSON from Google Cloud Console.");
+        _clientSecret = secret;
+        await SaveProtectedAsync(_clientSecretPath, _clientSecret, cancellationToken);
+    }
+
     private async Task LoadDestinationAsync(string folderId, CancellationToken cancellationToken)
     {
         var token = await GetAccessTokenAsync(cancellationToken);
@@ -200,6 +222,7 @@ internal sealed class GoogleDriveService
         using var response = await Http.PostAsync(TokenUrl, new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["client_id"] = _clientId,
+            ["client_secret"] = _clientSecret ?? "",
             ["refresh_token"] = _token.RefreshToken,
             ["grant_type"] = "refresh_token"
         }), cancellationToken);
@@ -224,12 +247,13 @@ internal sealed class GoogleDriveService
         try
         {
             _token = LoadProtected<TokenData>(_tokenPath);
+            _clientSecret = LoadProtected<string>(_clientSecretPath);
             var destination = LoadProtected<DestinationData>(_folderIdPath);
             _folderId = destination?.Id;
             _folderName = destination?.Name;
             _isSharedDrive = destination?.IsSharedDrive ?? false;
         }
-        catch { _token = null; _folderId = null; _folderName = null; _isSharedDrive = false; }
+        catch { _token = null; _clientSecret = null; _folderId = null; _folderName = null; _isSharedDrive = false; }
     }
 
     private async Task SaveProtectedAsync<T>(string path, T value, CancellationToken cancellationToken)
