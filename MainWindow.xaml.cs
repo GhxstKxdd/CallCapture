@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
-using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -13,15 +12,14 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<RecordingRow> _history = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private readonly DispatcherTimer _driveRetryTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly string _localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "CallCapture", "Recordings");
     private readonly string _settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "settings.json");
+    private readonly GoogleDriveService _googleDrive = new();
     private RecordingService? _recorder;
     private AudioFileReader? _playingReader;
     private WaveOutEvent? _player;
     private DateTime _startedAt;
     private string? _activeWavPath;
-    private bool _syncRunning;
 
     public MainWindow()
     {
@@ -29,12 +27,11 @@ public partial class MainWindow : Window
         HistoryList.ItemsSource = _history;
         LocalPathText.Text = _localRoot;
         Directory.CreateDirectory(_localRoot);
-        LoadSettings();
         LoadHistory();
+        GoogleAutoUploadCheck.IsChecked = LoadAutoUploadSetting();
         _timer.Tick += (_, _) => TimerText.Text = (DateTime.Now - _startedAt).ToString(@"hh\:mm\:ss");
-        _driveRetryTimer.Tick += async (_, _) => await SyncPendingCopiesAsync();
-        _driveRetryTimer.Start();
         ShowDefaultDevices();
+        UpdateDriveStatus();
     }
 
     private async void Start_Click(object sender, RoutedEventArgs e)
@@ -93,11 +90,18 @@ public partial class MainWindow : Window
             _recorder.Dispose(); _recorder = null;
             var mp3 = Path.ChangeExtension(wav, ".mp3");
             await Task.Run(() => RecordingService.ConvertToMp3(wav, mp3));
-            var driveCopied = TryCopyToDrive(mp3, DrivePathBox.Text.Trim(), IsDriveSyncReady());
+            var driveCopied = false;
+            string? uploadProblem = null;
+            if (GoogleAutoUploadCheck.IsChecked == true && _googleDrive.IsConnected)
+            {
+                try { await _googleDrive.UploadRecordingAsync(mp3); driveCopied = true; }
+                catch (Exception ex) { uploadProblem = ex.Message; }
+            }
             AddHistory(mp3, elapsed, driveCopied);
             StatusText.Text = "●  Recording saved";
-            SessionText.Text = driveCopied ? "Saved locally and copied to the Google Drive sync folder" : "Saved locally · Drive sync folder unavailable or not configured";
-            MessageBox.Show(this, driveCopied ? $"Recording saved and copied to the configured Google Drive sync folder.\n\n{mp3}" : $"Recording saved on this computer. It remains available locally until the Drive folder is configured and accessible.\n\n{mp3}", "Recording saved", MessageBoxButton.OK, MessageBoxImage.Information);
+            SessionText.Text = driveCopied ? "Saved locally and uploaded to Google Drive" : uploadProblem is null ? "Saved locally · connect Google to upload recordings" : "Saved locally · Google upload needs attention";
+            UpdateDriveStatus(uploadProblem);
+            MessageBox.Show(this, driveCopied ? $"Recording saved locally and uploaded to the connected Google Drive account.\n\n{mp3}" : uploadProblem is null ? $"Recording saved locally. Connect a Google account and enable automatic upload to send recordings to Drive.\n\n{mp3}" : $"Recording saved locally, but Google Drive upload failed.\n\n{uploadProblem}\n\nThe local file is safe at:\n{mp3}", "Recording saved", MessageBoxButton.OK, driveCopied || uploadProblem is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
             TimerText.Text = elapsed.ToString(@"hh\:mm\:ss");
         }
         catch (Exception ex)
@@ -114,26 +118,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool TryCopyToDrive(string mp3, string? driveOverride = null, bool driveReady = true)
-    {
-        var drive = (driveOverride ?? DrivePathBox.Text).Trim();
-        if (!driveReady || drive.Length == 0 || !Directory.Exists(drive)) return false;
-        var date = File.GetCreationTime(mp3);
-        var targetDir = Path.Combine(drive, date.ToString("yyyy"), date.ToString("MM"), Sanitize(Environment.MachineName));
-        var target = Path.Combine(targetDir, Path.GetFileName(mp3));
-        var pending = target + ".pending";
-        try
-        {
-            Directory.CreateDirectory(targetDir);
-            if (File.Exists(target)) return true;
-            File.Copy(mp3, pending, overwrite: true);
-            File.Move(pending, target, overwrite: false);
-            return true;
-        }
-        catch (IOException) { try { if (File.Exists(pending)) File.Delete(pending); } catch { } return File.Exists(target); }
-        catch (UnauthorizedAccessException) { try { if (File.Exists(pending)) File.Delete(pending); } catch { } return false; }
-    }
-
     private void LoadHistory()
     {
         foreach (var file in Directory.EnumerateFiles(_localRoot, "*.mp3", SearchOption.AllDirectories).Concat(Directory.EnumerateFiles(_localRoot, "*.wav", SearchOption.AllDirectories)).OrderByDescending(File.GetCreationTime).Take(100)) AddHistory(file, TimeSpan.Zero, false, refresh: false);
@@ -141,7 +125,7 @@ public partial class MainWindow : Window
     }
     private void AddHistory(string path, TimeSpan duration, bool driveCopied, bool refresh = true)
     {
-        var status = Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase) ? "Recovery WAV · review" : driveCopied ? "Copied to Drive folder" : "Saved locally";
+        var status = Path.GetExtension(path).Equals(".wav", StringComparison.OrdinalIgnoreCase) ? "Recovery WAV · review" : driveCopied ? "Uploaded to Google Drive" : "Saved locally";
         _history.Insert(0, new RecordingRow(Path.GetFileName(path), File.GetCreationTime(path).ToString("yyyy-MM-dd HH:mm"), duration == TimeSpan.Zero ? "—" : duration.ToString(@"hh\:mm\:ss"), status, path));
         if (_history.Count > 100) _history.RemoveAt(_history.Count - 1);
         if (refresh) RefreshHistoryCount();
@@ -196,47 +180,52 @@ public partial class MainWindow : Window
             SessionText.Text = "Recording playback stopped.";
         }
     }
-    private void LoadSettings()
-    {
-        try { if (File.Exists(_settingsPath)) { using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_settingsPath)); DrivePathBox.Text = json.RootElement.TryGetProperty("drivePath", out var p) ? p.GetString() ?? "" : ""; DriveFolderConfirmed.IsChecked = json.RootElement.TryGetProperty("driveFolderConfirmed", out var confirmed) && confirmed.GetBoolean(); } } catch { DrivePathBox.Text = ""; DriveFolderConfirmed.IsChecked = false; }
-        UpdateDriveStatus();
-    }
-    private void SaveDrive_Click(object sender, RoutedEventArgs e)
-    {
-        var path = DrivePathBox.Text.Trim();
-        if (path.Length > 0 && !Directory.Exists(path)) { MessageBox.Show(this, "That folder is not currently accessible. Existing recordings remain saved locally.", "Folder unavailable", MessageBoxButton.OK, MessageBoxImage.Warning); UpdateDriveStatus(); return; }
-        if (path.Length > 0 && !IsGoogleDriveForDesktopRunning()) { MessageBox.Show(this, "Google Drive for Desktop is not running on this computer. Install it, sign into the Google account that should receive recordings, and choose a folder from its Drive location. Recordings will remain local until Drive is available.", "Google Drive not connected", MessageBoxButton.OK, MessageBoxImage.Warning); UpdateDriveStatus(); return; }
-        if (path.Length > 0 && DriveFolderConfirmed.IsChecked != true) { MessageBox.Show(this, "Confirm that you signed into the intended Google account and selected a folder inside its Google Drive for Desktop location. An ordinary folder on this PC will not sync to Google Drive.", "Confirm Google Drive folder", MessageBoxButton.OK, MessageBoxImage.Warning); UpdateDriveStatus(); return; }
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { drivePath = path, driveFolderConfirmed = DriveFolderConfirmed.IsChecked == true }));
-        UpdateDriveStatus();
-        _ = SyncPendingCopiesAsync();
-    }
-    private void BrowseDrive_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFolderDialog { Title = "Choose the Google Drive for Desktop sync folder", Multiselect = false };
-        if (Directory.Exists(DrivePathBox.Text.Trim())) dialog.InitialDirectory = DrivePathBox.Text.Trim();
-        if (dialog.ShowDialog(this) == true) { DrivePathBox.Text = dialog.FolderName; DriveFolderConfirmed.IsChecked = false; UpdateDriveStatus(); }
-    }
-    private static bool IsGoogleDriveForDesktopRunning()
+    private bool LoadAutoUploadSetting()
     {
         try
         {
-            var processes = Process.GetProcessesByName("GoogleDriveFS");
-            var found = processes.Length > 0;
-            foreach (var process in processes) process.Dispose();
-            return found;
+            if (!File.Exists(_settingsPath)) return true;
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_settingsPath));
+            return !json.RootElement.TryGetProperty("autoUpload", out var value) || value.GetBoolean();
         }
-        catch { return false; }
+        catch { return true; }
     }
-    private bool IsDriveSyncReady() => IsGoogleDriveForDesktopRunning() && DriveFolderConfirmed.IsChecked == true && Directory.Exists(DrivePathBox.Text.Trim());
-    private void UpdateDriveStatus()
+    private void SaveAutoUploadSetting()
     {
-        if (string.IsNullOrWhiteSpace(DrivePathBox.Text)) DriveStatusText.Text = IsGoogleDriveForDesktopRunning() ? "Drive for Desktop detected · choose a folder inside the signed-in account's Drive location" : "Google Drive for Desktop not detected · recordings stay local";
-        else if (!IsGoogleDriveForDesktopRunning()) DriveStatusText.Text = "Drive for Desktop is not running · no Google account sync; recordings stay local";
-        else if (!Directory.Exists(DrivePathBox.Text.Trim())) DriveStatusText.Text = "Selected Drive folder is unavailable · recordings stay local";
-        else if (DriveFolderConfirmed.IsChecked != true) DriveStatusText.Text = "Confirm this is a folder in the intended signed-in Google Drive account";
-        else DriveStatusText.Text = "Drive for Desktop is running · files copy to the selected folder; check its tray status for cloud upload completion";
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true }));
+    }
+    private void GoogleAutoUpload_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        SaveAutoUploadSetting();
+        UpdateDriveStatus();
+    }
+    private async void ConnectGoogle_Click(object sender, RoutedEventArgs e)
+    {
+        ConnectGoogleButton.IsEnabled = false;
+        try
+        {
+            DriveStatusText.Text = "Waiting for Google sign-in in your browser…";
+            await _googleDrive.ConnectAsync();
+            UpdateDriveStatus("Connected. New recordings will upload to the selected Drive folder when automatic upload is enabled.");
+        }
+        catch (Exception ex) { UpdateDriveStatus(ex.Message); }
+        finally { ConnectGoogleButton.IsEnabled = true; }
+    }
+    private async void DisconnectGoogle_Click(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Disconnect Google Drive from CallCapture? New recordings will stay on this computer.", "Disconnect Google account", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        try { await _googleDrive.DisconnectAsync(); UpdateDriveStatus("Google account disconnected."); }
+        catch (Exception ex) { UpdateDriveStatus(ex.Message); }
+    }
+    private void UpdateDriveStatus(string? detail = null)
+    {
+        DisconnectGoogleButton.IsEnabled = _googleDrive.IsConnected;
+        ConnectGoogleButton.Content = _googleDrive.IsConnected ? "Change Drive folder" : "Connect Google Drive";
+        DriveStatusText.Text = detail ?? (_googleDrive.IsConnected
+            ? $"Connected to '{_googleDrive.DestinationName}'{(_googleDrive.IsSharedDriveDestination ? " in a Shared Drive" : " in My Drive")}. New recordings upload here."
+            : "No Google Drive folder connected · recordings stay on this computer");
     }
     private void ShowDefaultDevices()
     {
@@ -245,21 +234,7 @@ public partial class MainWindow : Window
     }
     private void OpenLocal_Click(object sender, RoutedEventArgs e) { Directory.CreateDirectory(_localRoot); Process.Start(new ProcessStartInfo("explorer.exe", _localRoot) { UseShellExecute = true }); }
     private static string Sanitize(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '_'); return value; }
-    private async Task SyncPendingCopiesAsync()
-    {
-        UpdateDriveStatus();
-        if (_syncRunning || !IsDriveSyncReady()) return;
-        _syncRunning = true;
-        try
-        {
-            var files = Directory.EnumerateFiles(_localRoot, "*.mp3", SearchOption.AllDirectories).ToArray();
-            var drive = DrivePathBox.Text.Trim();
-            var copied = await Task.Run(() => files.Count(file => TryCopyToDrive(file, drive, driveReady: true)));
-            DriveStatusText.Text = $"{copied} recording(s) are in the selected Google Drive for Desktop folder. Check its tray status to confirm cloud upload; local originals are retained.";
-        }
-        catch { UpdateDriveStatus(); }
-        finally { _syncRunning = false; }
-    }
-    protected override void OnClosed(EventArgs e) { _timer.Stop(); _driveRetryTimer.Stop(); StopPlayback(); _recorder?.Dispose(); base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { _timer.Stop(); StopPlayback(); _recorder?.Dispose(); base.OnClosed(e); }
     private sealed record RecordingRow(string Name, string Date, string Duration, string Status, string Path);
 }
+

@@ -6,3 +6,5 @@ artifacts/
 .vs/
 *.user
 *.suo
+google-oauth-client-id.txt
+

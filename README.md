@@ -15,8 +15,8 @@ Download the current development installer from [GitHub Releases](https://github
 - Manual start and stop; captures the default Windows microphone and default playback endpoint through WASAPI loopback.
 - Resamples and mixes both audio feeds into a temporary local WAV, then encodes to MP3 using Windows Media Foundation.
 - Date, time, and workstation-based filenames and local folder organization.
-- Optional copy to a user-selected Google Drive for Desktop sync folder. Local files remain in place; the app only checks that the local folder is accessible. It cannot confirm that Google Drive has uploaded the file to the cloud.
-- Google Drive setup requires Google Drive for Desktop to be installed and running, signed into the intended account. Choose a folder inside that account's Drive location and confirm it in the app. Drive for Desktop handles cloud sync; use its tray status to confirm upload completion.
+- Optional direct Google Drive upload after a user connects an account and selects a destination folder. Local files remain in place. The selected folder can be in My Drive or a company Shared Drive.
+- Google sign-in uses the installed-app OAuth flow with PKCE and Google's Drive Picker. The app requests only `drive.file`, and protects refresh credentials with Windows DPAPI for the current Windows user.
 - Capture interruptions retain a WAV recovery file and display an alert. A recovery file can contain gaps and must be reviewed before it is treated as a complete call recording.
 - Self-contained x64 Windows publish and Inno Setup installer workflow.
 
@@ -34,7 +34,22 @@ The installer is written to `artifacts/`. The self-contained build includes the 
 
 ## Local storage and Google Drive
 
-The authoritative recording is written under `Documents\CallCapture\Recordings\Year\Month\Workstation`. If configured and available, the app copies the MP3 into the selected Google Drive for Desktop folder using the same year/month/workstation structure. It keeps the local copy. An inaccessible Drive folder does not block local recording.
+The authoritative recording is written under `Documents\CallCapture\Recordings\Year\Month\Workstation`. After the user connects Google, selects a destination folder, and enables automatic upload, new MP3 recordings are uploaded directly to that folder. This supports a company Shared Drive when the signed-in account has permission to write there. The app retains the local copy. It does not upload older recordings automatically.
+
+### Google OAuth setup (developer)
+
+Create a Google Cloud project, enable the Google Drive API and Google Picker API, configure the OAuth consent screen, add the Google account you will use as a test user, and create an OAuth client of type **Desktop app**. The public Client ID for this CallCapture build is embedded in the app as required for desktop OAuth. Never copy the client secret into the app or source control.
+
+To build with the ID embedded:
+
+```powershell
+$env:CALLCAPTURE_GOOGLE_CLIENT_ID = "your-desktop-client-id"
+dotnet publish .\CallCapture.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
+```
+
+The client ID is a public identifier for an installed app; never add user passwords or refresh tokens to source control. Users choose their account in Google's browser sign-in and grant consent. Google may show an unverified-app warning until the OAuth consent screen is verified. A Google Workspace administrator may also restrict access.
+
+For forks, replace the embedded public Client ID with a client ID from your own Google Cloud project.
 
 ## Before the GM evaluation release
 
@@ -52,8 +67,11 @@ The authoritative recording is written under `Documents\CallCapture\Recordings\Y
 - [ ] Windows installer validated on Windows 10/11
 - [x] Source published and development installer attached to a GitHub prerelease
 - [ ] GM evaluation release after test evidence and policy review
-- [ ] Later: richer Google Drive sync handling and automatic app updates
+- [ ] Validate company Google sign-in, Shared Drive folder selection, and actual upload with an authorized company account
+- [ ] Add upload retry/status history and verify token revocation/reconnect behavior
+- [ ] Later: automatic app updates
 
 ## Recording notice
 
 Recording is employee-initiated and indicated in the application. Organizations must provide appropriate notices, obtain any required consent, and set access and retention controls before using recordings. CallCapture does not provide legal advice or enforce an organization's recording policy.
+
