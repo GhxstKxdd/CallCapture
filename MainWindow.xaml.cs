@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -206,6 +207,18 @@ public partial class MainWindow : Window
         ConnectGoogleButton.IsEnabled = false;
         try
         {
+            if (!_googleDrive.HasClientSecret)
+            {
+                var clientJsonDialog = new OpenFileDialog
+                {
+                    Title = "Choose the Google OAuth client JSON downloaded from Cloud Console",
+                    Filter = "OAuth client JSON (*.json)|*.json|All files (*.*)|*.*",
+                    CheckFileExists = true,
+                    Multiselect = false
+                };
+                if (clientJsonDialog.ShowDialog(this) != true) return;
+                await _googleDrive.ImportClientJsonAsync(clientJsonDialog.FileName);
+            }
             DriveStatusText.Text = "Waiting for Google sign-in in your browser…";
             await _googleDrive.ConnectAsync();
             UpdateDriveStatus("Connected. New recordings will upload to the selected Drive folder when automatic upload is enabled.");

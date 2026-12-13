@@ -38,7 +38,7 @@ The authoritative recording is written under `Documents\CallCapture\Recordings\Y
 
 ### Google OAuth setup (developer)
 
-Create a Google Cloud project, enable the Google Drive API and Google Picker API, configure the OAuth consent screen, add the Google account you will use as a test user, and create an OAuth client of type **Desktop app**. The public Client ID for this CallCapture build is embedded in the app as required for desktop OAuth. Never copy the client secret into the app or source control.
+Create a Google Cloud project, enable the Google Drive API and Google Picker API, configure the OAuth consent screen, add the Google account you will use as a test user, and create an OAuth client of type **Desktop app**. The public Client ID for this CallCapture build is embedded in the app. On first connect, choose the OAuth client JSON downloaded from Cloud Console; CallCapture verifies the client ID and protects the client secret locally with Windows DPAPI. Never commit the JSON file or its secret to source control.
 
 To build with the ID embedded:
 
