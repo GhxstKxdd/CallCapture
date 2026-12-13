@@ -15,6 +15,8 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Publish self-contained Windows app
+        env:
+          CALLCAPTURE_GOOGLE_CLIENT_ID: ${{ vars.CALLCAPTURE_GOOGLE_CLIENT_ID }}
         run: dotnet publish CallCapture.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o publish
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
@@ -25,3 +27,4 @@ jobs:
           name: CallCapture-Windows-x64
           path: artifacts/*.exe
           if-no-files-found: error
+
