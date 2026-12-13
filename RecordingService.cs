@@ -134,8 +134,11 @@ internal sealed class RecordingService : IDisposable
 
     public static void ConvertToMp3(string wavPath, string mp3Path)
     {
-        using var input = new WaveFileReader(wavPath);
-        MediaFoundationEncoder.EncodeToMp3(input, mp3Path, 192000);
+        // Close the WAV reader before deleting the intermediate file. With a
+        // using declaration, disposal happens at method exit, after the delete,
+        // which causes a Windows sharing violation on the source WAV.
+        using (var input = new WaveFileReader(wavPath))
+            MediaFoundationEncoder.EncodeToMp3(input, mp3Path, 192000);
         // Keep the WAV until MP3 encoding succeeds; then remove the larger recovery intermediate.
         File.Delete(wavPath);
     }
