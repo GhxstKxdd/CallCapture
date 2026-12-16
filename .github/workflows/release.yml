@@ -28,7 +28,7 @@ jobs:
           generate_release_notes: true
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.1.0-dev.{0}', github.run_number) }}
           target_commitish: ${{ github.sha }}
-          name: ${{ github.ref_type == 'tag' && github.ref_name || format('CallCapture 0.1.0 development {0}', github.run_number) }}
+          name: ${{ contains(github.ref_name, '-auto') && 'CallCapture Auto 1.7.2 (Experimental)' || github.ref_type == 'tag' && github.ref_name || format('CallCapture 0.1.0 development {0}', github.run_number) }}
           prerelease: ${{ github.ref_type != 'tag' || contains(github.ref_name, '-') }}
           files: artifacts/*.exe
 

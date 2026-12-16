@@ -5,11 +5,11 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>CallCapture</AssemblyName>
+    <AssemblyName>CallCaptureAuto</AssemblyName>
     <RootNamespace>CallCapture</RootNamespace>
-    <Version>1.7.0</Version>
-    <AssemblyVersion>1.7.0.0</AssemblyVersion>
-    <FileVersion>1.7.0.0</FileVersion>
+    <Version>1.7.2</Version>
+    <AssemblyVersion>1.7.2.0</AssemblyVersion>
+    <FileVersion>1.7.2.0</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <GoogleOAuthClientId Condition="'$(GoogleOAuthClientId)' == ''">$(CALLCAPTURE_GOOGLE_CLIENT_ID)</GoogleOAuthClientId>
   </PropertyGroup>

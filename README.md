@@ -1,10 +1,10 @@
-# CallCapture
+# CallCapture Auto 1.7.2 (Experimental)
 
-CallCapture is a lightweight Windows desktop recorder for manually capturing microphone input and Windows playback audio in one synchronized recording. It is designed to work alongside browser and desktop calling applications without integrating with an individual dialler.
+CallCapture Auto is a Windows desktop recorder prototype that can capture microphone input and Windows playback audio in one synchronized recording. It includes an opt-in Zoom audio activity detector intended to explore automatic recording for Zoom Phone calls.
 
 ## Current status
 
-**Development build (0.1.0). Not validated for workplace or production use.** Audio device, call-platform, Windows 10/11, interruption recovery, and installer testing are still required before a GM evaluation release. Do not describe this build as production-ready.
+**Experimental development build (1.7.2). Not validated for workplace or production use.** Zoom audio activity is only a heuristic and is not the same as Zoom Phone call state. It may miss calls, start for other Zoom audio, or stop after a long quiet period. Keep manual controls available and verify every test recording before relying on it.
 
 Download the current development installer from [GitHub Releases](https://github.com/GhxstKxdd/CallCapture/releases).
 
@@ -18,6 +18,8 @@ Download the current development installer from [GitHub Releases](https://github
 - Optional direct Google Drive upload after a user connects an account and selects a destination folder. Local files remain in place. The selected folder can be in My Drive or a company Shared Drive.
 - Google sign-in uses the installed-app OAuth flow with PKCE and Google's Drive Picker. The app requests only `drive.file`, and protects refresh credentials with Windows DPAPI for the current Windows user.
 - Capture interruptions retain a WAV recovery file and display an alert. A recovery file can contain gaps and must be reviewed before it is treated as a complete call recording.
+- Optional experimental auto-detection watches active Windows render audio sessions for sustained output from a process whose name begins with `Zoom`. It starts after two seconds of detected audio and stops after 60 seconds without detected Zoom audio. This can also detect Zoom Meetings, ringing, or other Zoom audio; it does not prove a Zoom Phone call started or ended.
+- Installs side-by-side as `CallCapture Auto` and writes the executable separately from the regular CallCapture app. It reuses the same local recordings folder, agent name, and Google Drive connection settings.
 - Self-contained x64 Windows publish and Inno Setup installer workflow.
 
 ## Build from source

@@ -13,6 +13,8 @@ public partial class MainWindow : Window
 {
     private readonly ObservableCollection<RecordingEntry> _history = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _zoomMonitor = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly ZoomAudioActivityDetector _zoomDetector = new();
     private readonly string _localRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "CallCapture", "Recordings");
     private readonly string _settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CallCapture", "settings.json");
     private readonly GoogleDriveService _googleDrive = new();
@@ -20,6 +22,10 @@ public partial class MainWindow : Window
     private AudioFileReader? _playingReader;
     private WaveOutEvent? _player;
     private HistoryWindow? _historyWindow;
+    private bool _autoStartedRecording;
+    private int _zoomActivityTicks;
+    private DateTime _lastZoomActivity;
+    private DateTime _lastAutomaticStartAttempt;
     private DateTime _startedAt;
     private string? _activeWavPath;
 
@@ -31,19 +37,25 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_localRoot);
         LoadHistory();
         AgentNameBox.Text = LoadAgentNameSetting();
+        AutoZoomCheck.IsChecked = LoadAutoZoomSetting();
         GoogleAutoUploadCheck.IsChecked = LoadAutoUploadSetting();
         _timer.Tick += (_, _) => TimerText.Text = (DateTime.Now - _startedAt).ToString(@"hh\:mm\:ss");
+        _zoomMonitor.Tick += ZoomMonitor_Tick;
         ShowDefaultDevices();
         UpdateDriveStatus();
     }
 
     private async void Start_Click(object sender, RoutedEventArgs e)
+        => await StartRecordingAsync(automatic: false);
+
+    private async Task StartRecordingAsync(bool automatic)
     {
         var agentName = AgentNameBox.Text.Trim();
         if (agentName.Length == 0)
         {
-            MessageBox.Show(this, "Enter and save this workstation's agent name before recording.", "Agent name required", MessageBoxButton.OK, MessageBoxImage.Information);
-            AgentNameBox.Focus();
+            if (!automatic) MessageBox.Show(this, "Enter and save this workstation's agent name before recording.", "Agent name required", MessageBoxButton.OK, MessageBoxImage.Information);
+            else SessionText.Text = "Set an agent name before automatic recording can start.";
+            if (!automatic) AgentNameBox.Focus();
             return;
         }
         agentName = Sanitize(agentName);
@@ -70,7 +82,8 @@ public partial class MainWindow : Window
             TimerText.Text = "00:00:00";
             StatusText.Text = "●  Recording in progress";
             StatusText.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(190, 55, 55));
-            SessionText.Text = "Microphone + system audio · Saving locally";
+            _autoStartedRecording = automatic;
+            SessionText.Text = automatic ? "Auto-recording Zoom audio activity · ending after 60 seconds of silence" : "Microphone + system audio · Saving locally";
             StartButton.IsEnabled = false;
             StopButton.IsEnabled = true;
             _timer.Start();
@@ -79,12 +92,17 @@ public partial class MainWindow : Window
         {
             _recorder?.Dispose(); _recorder = null;
             StartButton.IsEnabled = true;
-            MessageBox.Show(this, $"Could not start audio capture. Check that a microphone and playback device are available.\n\n{ex.Message}", "CallCapture", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (!automatic) MessageBox.Show(this, $"Could not start audio capture. Check that a microphone and playback device are available.\n\n{ex.Message}", "CallCapture", MessageBoxButton.OK, MessageBoxImage.Error);
+            else SessionText.Text = $"Automatic recording could not start: {ex.Message}";
         }
     }
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
+        => await StopRecordingAsync(automatic: false);
+
+    private async Task StopRecordingAsync(bool automatic)
     {
+        if (_recorder is null) return;
         StopButton.IsEnabled = false;
         var elapsed = DateTime.Now - _startedAt;
         try
@@ -127,7 +145,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _recorder?.Dispose(); _recorder = null; _activeWavPath = null;
+            _recorder?.Dispose(); _recorder = null; _activeWavPath = null; _autoStartedRecording = false;
             StartButton.IsEnabled = true; StopButton.IsEnabled = false;
         }
     }
@@ -213,6 +231,16 @@ public partial class MainWindow : Window
         }
         catch { return string.Empty; }
     }
+    private bool LoadAutoZoomSetting()
+    {
+        try
+        {
+            if (!File.Exists(_settingsPath)) return false;
+            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(_settingsPath));
+            return json.RootElement.TryGetProperty("autoZoomDetection", out var value) && value.GetBoolean();
+        }
+        catch { return false; }
+    }
     private void SaveAgentName_Click(object sender, RoutedEventArgs e)
     {
         var value = AgentNameBox.Text.Trim();
@@ -230,12 +258,66 @@ public partial class MainWindow : Window
     private void SaveAgentName(string agentName)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName }));
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName, autoZoomDetection = AutoZoomCheck.IsChecked == true }));
     }
     private void SaveAutoUploadSetting()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName = AgentNameBox.Text.Trim() }));
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName = AgentNameBox.Text.Trim(), autoZoomDetection = AutoZoomCheck.IsChecked == true }));
+    }
+    private void AutoZoom_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        SaveAutoZoomSetting();
+        if (AutoZoomCheck.IsChecked == true)
+        {
+            _zoomActivityTicks = 0;
+            _zoomMonitor.Start();
+            SessionText.Text = "Monitoring Zoom audio activity · experimental automatic detection";
+        }
+        else
+        {
+            _zoomMonitor.Stop();
+            _zoomActivityTicks = 0;
+            if (_autoStartedRecording) _ = StopRecordingAsync(automatic: true);
+            else if (_recorder is null) SessionText.Text = "Automatic Zoom detection is off.";
+        }
+    }
+    private void SaveAutoZoomSetting()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        File.WriteAllText(_settingsPath, System.Text.Json.JsonSerializer.Serialize(new { autoUpload = GoogleAutoUploadCheck.IsChecked == true, agentName = AgentNameBox.Text.Trim(), autoZoomDetection = AutoZoomCheck.IsChecked == true }));
+    }
+    private async void ZoomMonitor_Tick(object? sender, EventArgs e)
+    {
+        bool active;
+        try { active = _zoomDetector.HasZoomAudioActivity(); }
+        catch (Exception ex)
+        {
+            StatusText.Text = "●  Zoom detection unavailable";
+            SessionText.Text = $"Could not inspect Zoom audio activity: {ex.Message}";
+            return;
+        }
+
+        if (active)
+        {
+            _lastZoomActivity = DateTime.Now;
+            _zoomActivityTicks++;
+            if (_recorder is null && _zoomActivityTicks >= 2 && DateTime.Now - _lastAutomaticStartAttempt >= TimeSpan.FromSeconds(15))
+            {
+                _lastAutomaticStartAttempt = DateTime.Now;
+                await StartRecordingAsync(automatic: true);
+            }
+            return;
+        }
+
+        _zoomActivityTicks = 0;
+        if (_autoStartedRecording && _recorder is not null && DateTime.Now - _lastZoomActivity >= TimeSpan.FromSeconds(60))
+        {
+            SessionText.Text = "No Zoom audio activity for 60 seconds · saving this recording.";
+            await StopRecordingAsync(automatic: true);
+            SessionText.Text = "Recording ended after Zoom audio became quiet.";
+        }
     }
     private void OpenHistory_Click(object sender, RoutedEventArgs e)
     {
@@ -300,6 +382,6 @@ public partial class MainWindow : Window
     }
     private void OpenLocal_Click(object sender, RoutedEventArgs e) { Directory.CreateDirectory(_localRoot); Process.Start(new ProcessStartInfo("explorer.exe", _localRoot) { UseShellExecute = true }); }
     private static string Sanitize(string value) { foreach (var c in Path.GetInvalidFileNameChars()) value = value.Replace(c, '_'); return value; }
-    protected override void OnClosed(EventArgs e) { _timer.Stop(); StopPlayback(); _recorder?.Dispose(); _historyWindow?.Close(); base.OnClosed(e); }
+    protected override void OnClosed(EventArgs e) { _timer.Stop(); _zoomMonitor.Stop(); StopPlayback(); _recorder?.Dispose(); _historyWindow?.Close(); base.OnClosed(e); }
 }
 
